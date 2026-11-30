@@ -1,129 +1,119 @@
+const dns = require('node:dns')
+dns.setServers(['8.8.8.8', '8.8.4.4'])
+
+require('dotenv').config()
+
 const express = require('express')
+const mongoose = require('mongoose')
+const Producto = require('./models/producto')
+
 const app = express()
+const PORT = process.env.PORT || 3000
 
 app.use(express.json())
 
-const productos = [
-    {
-        id: 1,
-        nombre: 'Teclado inalambrico',
-        descripcion: 'Teclado 101 teclas idioma ingles',
-        precio: 1500.00
-    },
-    {
-        id: 2,
-        nombre: 'Mouse inalambrico',
-        descripcion: 'Mouse optico inalambrico.',
-        precio: 600.00
-    },
-    {
-        id: 3,
-        nombre: 'Monitor 23.5 pulgadas full hd',
-        descripcion: 'Monitor Full HD panel IPS',
-        precio: 6500.00
+// GET para listar  todos los productos
+app.get('/productos', async (req, res) => {
+    try {
+        const productos = await Producto.find()
+        res.json(productos)
+    } catch (error) {
+        res.status(500).json({ mensaje: 'Error al obtener los productos' })
     }
-]
-
-// GET - Listar todos los productos
-app.get('/productos', (req, res) => {
-    res.json(productos)
 })
 
-// GET - Obtener un producto por id
-app.get('/productos/:id', (req, res) => {
-    const id = parseInt(req.params.id)
-    const producto = productos.find(p => p.id === id)
+// GET para obtener un producto por su ID
+app.get('/productos/:id', async (req, res) => {
+    try {
+        const producto = await Producto.findById(req.params.id)
 
-    if (!producto) {
-        return res.status(404).json({ mensaje: 'Producto no encontrado' })
+        if (!producto) {
+            return res.status(404).json({ mensaje: 'Producto no encontrado' })
+        }
+
+        res.json(producto)
+    } catch (error) {
+        res.status(400).json({ mensaje: 'Id no valido' })
     }
-
-    res.json(producto)
 })
 
+// POST para crear un nuevo producto
+app.post('/productos', async (req, res) => {
+    try {
+        const { nombre, descripcion, precio } = req.body
 
-// ============================================================
-// PRÁCTICA 6: Completa los siguientes métodos de la API
-// ============================================================
+        if (!nombre || !descripcion || precio === undefined || precio === null || precio === '') {
+            return res.status(400).json({
+                mensaje: 'El nombre, la descripcion y el precio son obligatorios'
+            })
+        }
 
-// TODO: POST /productos - Crear nuevo producto
-
-app.post('/productos', (req, res) => {
-    const { nombre, descripcion, precio } = req.body
-
-    if (!nombre || !descripcion || precio === undefined || precio === null || precio === '') {
-        return res.status(400).json({
-            mensaje: 'El nombre, la descripcion y el precio son obligatorios'
+        const nuevoProducto = await Producto.create({
+            nombre,
+            descripcion,
+            precio
         })
+
+        res.status(201).json(nuevoProducto)
+    } catch (error) {
+        res.status(400).json({ mensaje: 'Datos del producto no validos' })
     }
-
-// Asignar un ID nuevo para evitar duplicados
-
-    const nuevoId = Math.max(...productos.map(p => p.id), 0) + 1
-
-    const nuevoProducto = {
-        id: nuevoId,
-        nombre,
-        descripcion,
-        precio: parseFloat(precio)
-    }
-
-    productos.push(nuevoProducto)
-
-    res.status(201).json(nuevoProducto)
 })
 
+// PUT para actualizar un producto
+app.put('/productos/:id', async (req, res) => {
+    try {
+        const { nombre, descripcion, precio } = req.body
 
-// TODO: PUT /productos/:id - Actualizar producto
+        if (!nombre || !descripcion || precio === undefined || precio === null || precio === '') {
+            return res.status(400).json({
+                mensaje: 'El nombre, la descripcion y el precio son obligatorios'
+            })
+        }
 
-app.put('/productos/:id', (req, res) => {
-    const id = parseInt(req.params.id)
-    const index = productos.findIndex(p => p.id === id)
+        const productoActualizado = await Producto.findByIdAndUpdate(
+            req.params.id,
+            { nombre, descripcion, precio },
+            { new: true, runValidators: true }
+        )
 
-    if (index === -1) {
-        return res.status(404).json({ mensaje: 'Producto no encontrado' })
+        if (!productoActualizado) {
+            return res.status(404).json({ mensaje: 'Producto no encontrado' })
+        }
+
+        res.status(200).json(productoActualizado)
+    } catch (error) {
+        res.status(400).json({ mensaje: 'Id o datos del producto no validos' })
     }
+})
 
-    const { nombre, descripcion, precio } = req.body
+// DELETE para eliminar un producto
+app.delete('/productos/:id', async (req, res) => {
+    try {
+        const productoEliminado = await Producto.findByIdAndDelete(req.params.id)
 
-    if (!nombre || !descripcion || precio === undefined || precio === null || precio === '') {
-        return res.status(400).json({
-            mensaje: 'El nombre, la descripcion y el precio son obligatorios'
+        if (!productoEliminado) {
+            return res.status(404).json({ mensaje: 'Producto no encontrado' })
+        }
+
+        res.status(200).json({
+            mensaje: 'Producto eliminado',
+            producto: productoEliminado
         })
+    } catch (error) {
+        res.status(400).json({ mensaje: 'Id no valido' })
     }
-
-// Actualizar los datos manteniendo el ID original
-
-    productos[index] = {
-        id,
-        nombre,
-        descripcion,
-        precio: parseFloat(precio)
-    }
-
-    res.status(200).json(productos[index])
 })
 
-// TODO: DELETE /productos/:id - Eliminar producto
+// Conectar con MongoDB e iniciar el servidor
+mongoose.connect(process.env.MONGODB_URI)
+    .then(() => {
+        console.log('Conectado a MongoDB correctamente')
 
-app.delete('/productos/:id', (req, res) => {
-    const id = parseInt(req.params.id)
-    const index = productos.findIndex(p => p.id === id)
-
-    if (index === -1) {
-        return res.status(404).json({ mensaje: 'Producto no encontrado' })
-    }
-
-// Guardar el producto eliminado para devolverlo en la respuesta
-
-    const eliminado = productos.splice(index, 1)[0]
-
-    res.status(200).json({
-        mensaje: 'Producto eliminado',
-        producto: eliminado
+        app.listen(PORT, () => {
+            console.log(`Servidor corriendo en http://localhost:${PORT}`)
+        })
     })
-})
-
-app.listen(3000, () => {
-    console.log('Servidor corriendo en http://localhost:3000')
-})
+    .catch(error => {
+        console.error('Error al conectar con MongoDB:', error.message)
+    })
