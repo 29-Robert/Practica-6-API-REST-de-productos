@@ -1,0 +1,412 @@
+NOMBRE: Robert Junior Suberví Abad
+
+MATRÍCULA: 2024-2488
+
+PRÁCTICA: 8 — Arquitectura MVC y autenticación con JWT
+
+--- app.js --
+
+const dns = require('node:dns')
+dns.setServers(['8.8.8.8', '8.8.4.4'])
+
+require('dotenv').config()
+
+const express = require('express')
+const mongoose = require('mongoose')
+
+const app = express()
+const PORT = process.env.PORT || 3000
+
+// Configurar Express
+app.use(express.json())
+
+// Montar las rutas de la API
+app.use('/productos', require('./routes/productoRoutes'))
+app.use('/auth', require('./routes/authRoutes'))
+
+// Conectar con MongoDB e iniciar el servidor
+mongoose.connect(process.env.MONGODB_URI)
+    .then(() => {
+        console.log('Conectado a MongoDB correctamente')
+
+        app.listen(PORT, () => {
+            console.log(`Servidor corriendo en http://localhost:${PORT}`)
+        })
+    })
+    .catch(error => {
+        console.error('Error al conectar con MongoDB:', error.message)
+    })
+
+--- models/Usuario.js --
+
+const mongoose = require('mongoose')
+
+const usuarioSchema = new mongoose.Schema({
+    nombre: {
+        type: String,
+        required: true,
+        trim: true
+    },
+    email: {
+        type: String,
+        required: true,
+        unique: true,
+        lowercase: true,
+        trim: true
+    },
+    password: {
+        type: String,
+        required: true,
+        select: false
+    }
+})
+
+module.exports = mongoose.model('Usuario', usuarioSchema)
+
+--- controllers/authController.js --
+
+const Usuario = require('../models/Usuario')
+const bcrypt = require('bcryptjs')
+const jwt = require('jsonwebtoken')
+
+// Registrar un nuevo usuario
+const registrarUsuario = async (req, res) => {
+    try {
+        const { nombre, email, password } = req.body
+
+        if (!nombre || !email || !password) {
+            return res.status(400).json({
+                mensaje: 'El nombre, el email y la contraseña son obligatorios'
+            })
+        }
+
+        if (typeof nombre !== 'string' || typeof email !== 'string' || typeof password !== 'string' || !nombre.trim() || !email.trim()) {
+            return res.status(400).json({
+                mensaje: 'Los datos proporcionados no son validos'
+            })
+        }
+
+        const emailNormalizado = email.trim().toLowerCase()
+
+        const usuarioExistente = await Usuario.findOne({ email: emailNormalizado })
+
+        if (usuarioExistente) {
+            return res.status(409).json({
+                mensaje: 'El email ya esta registrado'
+            })
+        }
+
+        const passwordEncriptada = await bcrypt.hash(password, 10)
+
+        const nuevoUsuario = await Usuario.create({
+            nombre,
+            email: emailNormalizado,
+            password: passwordEncriptada
+        })
+
+        res.status(201).json({
+            mensaje: 'Usuario registrado',
+            usuario: {
+                _id: nuevoUsuario._id,
+                nombre: nuevoUsuario.nombre,
+                email: nuevoUsuario.email
+            }
+        })
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({
+                mensaje: 'El email ya esta registrado'
+            })
+        }
+
+        console.error('Error al registrar usuario:', error.message)
+
+        res.status(500).json({
+            mensaje: 'Error al registrar el usuario'
+        })
+    }
+}
+
+// Iniciar sesion y generar token JWT
+const iniciarSesion = async (req, res) => {
+    try {
+        const { email, password } = req.body
+
+        if (!email || !password) {
+            return res.status(400).json({
+                mensaje: 'El email y la contraseña son obligatorios'
+            })
+        }
+
+        if (typeof email !== 'string' || typeof password !== 'string') {
+            return res.status(400).json({
+                mensaje: 'Los datos proporcionados no son validos'
+            })
+        }
+
+        const usuario = await Usuario.findOne({
+            email: email.trim().toLowerCase()
+        }).select('+password')
+
+        if (!usuario) {
+            return res.status(401).json({
+                mensaje: 'Credenciales invalidas'
+            })
+        }
+
+        const passwordCorrecta = await bcrypt.compare(
+            password,
+            usuario.password
+        )
+
+        if (!passwordCorrecta) {
+            return res.status(401).json({
+                mensaje: 'Credenciales invalidas'
+            })
+        }
+
+        if (!process.env.JWT_SECRET) {
+            return res.status(500).json({
+                mensaje: 'Error de configuracion del servidor'
+            })
+        }
+
+        const token = jwt.sign(
+            { id: usuario._id },
+            process.env.JWT_SECRET,
+            { expiresIn: '1h' }
+        )
+
+        res.status(200).json({
+            mensaje: 'Login exitoso',
+            token,
+            usuario: {
+                _id: usuario._id,
+                nombre: usuario.nombre,
+                email: usuario.email
+            }
+        })
+    } catch (error) {
+        console.error('Error al iniciar sesion:', error.message)
+
+        res.status(500).json({
+            mensaje: 'Error al iniciar sesion'
+        })
+    }
+}
+
+module.exports = {
+    registrarUsuario,
+    iniciarSesion
+}
+
+--- controllers/productoController.js --
+
+const Producto = require('../models/Producto')
+
+// Obtener todos los productos
+const obtenerProductos = async (req, res) => {
+    try {
+        const productos = await Producto.find()
+        res.json(productos)
+    } catch (error) {
+        res.status(500).json({
+            mensaje: 'Error al obtener los productos'
+        })
+    }
+}
+
+// Obtener un producto por su ID
+const obtenerProducto = async (req, res) => {
+    try {
+        const producto = await Producto.findById(req.params.id)
+
+        if (!producto) {
+            return res.status(404).json({
+                mensaje: 'Producto no encontrado'
+            })
+        }
+
+        res.json(producto)
+    } catch (error) {
+        res.status(400).json({
+            mensaje: 'Id no valido'
+        })
+    }
+}
+
+// Crear un nuevo producto
+const crearProducto = async (req, res) => {
+    try {
+        const { nombre, descripcion, precio } = req.body || {}
+
+        if (!nombre || !descripcion || precio === undefined || precio === null || precio === '') {
+            return res.status(400).json({
+                mensaje: 'El nombre, la descripcion y el precio son obligatorios'
+            })
+        }
+
+        const nuevoProducto = await Producto.create({
+            nombre,
+            descripcion,
+            precio
+        })
+
+        res.status(201).json(nuevoProducto)
+    } catch (error) {
+        res.status(400).json({
+            mensaje: 'Datos del producto no validos'
+        })
+    }
+}
+
+// Actualizar un producto
+const actualizarProducto = async (req, res) => {
+    try {
+        const { nombre, descripcion, precio } = req.body || {}
+
+        if (!nombre || !descripcion || precio === undefined || precio === null || precio === '') {
+            return res.status(400).json({
+                mensaje: 'El nombre, la descripcion y el precio son obligatorios'
+            })
+        }
+
+        const productoActualizado = await Producto.findByIdAndUpdate(
+            req.params.id,
+            { nombre, descripcion, precio },
+            { new: true, runValidators: true }
+        )
+
+        if (!productoActualizado) {
+            return res.status(404).json({
+                mensaje: 'Producto no encontrado'
+            })
+        }
+
+        res.status(200).json(productoActualizado)
+    } catch (error) {
+        res.status(400).json({
+            mensaje: 'Id o datos del producto no validos'
+        })
+    }
+}
+
+// Eliminar un producto
+const eliminarProducto = async (req, res) => {
+    try {
+        const productoEliminado = await Producto.findByIdAndDelete(req.params.id)
+
+        if (!productoEliminado) {
+            return res.status(404).json({
+                mensaje: 'Producto no encontrado'
+            })
+        }
+
+        res.status(200).json({
+            mensaje: 'Producto eliminado',
+            producto: productoEliminado
+        })
+    } catch (error) {
+        res.status(400).json({
+            mensaje: 'Id no valido'
+        })
+    }
+}
+
+module.exports = {
+    obtenerProductos,
+    obtenerProducto,
+    crearProducto,
+    actualizarProducto,
+    eliminarProducto
+}
+
+--- routes/authRoutes.js --
+
+const express = require('express')
+const router = express.Router()
+
+const {
+    registrarUsuario,
+    iniciarSesion
+} = require('../controllers/authController')
+
+// Registrar un usuario
+router.post('/registro', registrarUsuario)
+
+// Iniciar sesion
+router.post('/login', iniciarSesion)
+
+module.exports = router
+
+--- routes/productoRoutes.js --
+
+const express = require('express')
+const router = express.Router()
+
+const {
+    obtenerProductos,
+    obtenerProducto,
+    crearProducto,
+    actualizarProducto,
+    eliminarProducto
+} = require('../controllers/productoController')
+
+const verificarToken = require('../middlewares/auth')
+
+// Rutas publicas
+router.get('/', obtenerProductos)
+router.get('/:id', obtenerProducto)
+
+// Rutas protegidas
+router.post('/', verificarToken, crearProducto)
+router.put('/:id', verificarToken, actualizarProducto)
+router.delete('/:id', verificarToken, eliminarProducto)
+
+module.exports = router
+
+--- middlewares/auth.js --
+
+const jwt = require('jsonwebtoken')
+
+// Verificar el token JWT de la peticion
+const verificarToken = (req, res, next) => {
+    const encabezado = req.headers.authorization
+
+    // Comprobar que exista el encabezado y tenga el formato Bearer
+    if (!encabezado || !encabezado.startsWith('Bearer ')) {
+        return res.status(401).json({
+            mensaje: 'Token de autenticacion requerido'
+        })
+    }
+
+    // Extraer el token del encabezado
+    const token = encabezado.split(' ')[1]
+
+    if (!token) {
+        return res.status(401).json({
+            mensaje: 'Token de autenticacion requerido'
+        })
+    }
+
+    try {
+        // Verificar que el token sea valido
+        const datosUsuario = jwt.verify(token, process.env.JWT_SECRET)
+
+        // Guardar los datos del usuario en la peticion
+        req.usuario = datosUsuario
+
+        next()
+    } catch (error) {
+        return res.status(401).json({
+            mensaje: 'Token invalido o expirado'
+        })
+    }
+}
+
+module.exports = verificarToken
+
+
+LINK REPOSITORIO GITHUB: https://github.com/29-Robert/Practica-6-API-REST-de-productos.git (Utilice el mismo de la practica anterior)
+
+LINK VIDEO YOUTUBE: [URL]

@@ -136,6 +136,6 @@ app.listen(3000, () => {
     console.log('Servidor corriendo en http://localhost:3000')
 })
 
-LINK REPOSITORIO GITHUB: [URL] 
+LINK REPOSITORIO GITHUB: https://github.com/29-Robert/Practica-6-API-REST-de-productos.git
 
 LINK VIDEO YOUTUBE: [URL] 
